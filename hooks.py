@@ -1,6 +1,7 @@
 """Hook implementations for auto model switching."""
 
 import logging
+import time
 from pathlib import Path
 
 from .detector import detect_content_types
@@ -13,6 +14,8 @@ logger = logging.getLogger(__name__)
 _quota: QuotaManager = None
 _first_session = False
 _TEXT_TURNS_TO_SWITCH_BACK = 2
+_NOTIFICATION_COOLDOWN_SECONDS = 300
+_last_notification_by_session = {}
 
 
 def init(data_dir: Path):
@@ -39,6 +42,17 @@ def _model_supports_vision(model: str, provider: str) -> bool:
     vision_keywords = ["vision", "omni", "4o", "gpt-4", "claude-3", "gemini", "qwen-vl", "glm-4v"]
     return any(kw in model_lower for kw in vision_keywords)
 
+
+
+
+def _push_notification(session_id: str, notifications: list, message: str):
+    """Avoid repeating identical auto-switch notices that can pollute memory/context."""
+    now = time.time()
+    sess = _last_notification_by_session.setdefault(session_id or "_global", {})
+    last = sess.get(message, 0)
+    if now - last >= _NOTIFICATION_COOLDOWN_SECONDS:
+        notifications.append(message)
+        sess[message] = now
 
 def on_session_start(session_id, model, platform, **kwargs):
     """Mark session start for first-use detection."""
@@ -92,9 +106,10 @@ def on_pre_llm_call(session_id, user_message, conversation_history,
             if vision_model and vision_model != current_model:
                 ok = switch_for_content(vision_model, needed_cap, current_model, current_provider)
                 if ok:
-                    notifications.append(
-                        f"[Auto Model Switch] 检测到{needed_cap}内容，当前模型 {current_model} 不支持，"
-                        f"已自动切换到 {vision_model}。对话继续，无需重新开始。"
+                    _push_notification(
+                        session_id,
+                        notifications,
+                        f"[Auto Model Switch] 检测到{needed_cap}内容，当前模型 {current_model} 不支持，已自动切换到 {vision_model}。对话继续，无需重新开始。",
                     )
     else:
         # Pure text — check if we should switch back
@@ -104,9 +119,10 @@ def on_pre_llm_call(session_id, user_message, conversation_history,
                 old_model = current_model
                 ok = switch_back()
                 if ok:
-                    notifications.append(
-                        f"[Auto Model Switch] 连续 {_TEXT_TURNS_TO_SWITCH_BACK} 轮纯文本，"
-                        f"已从 {old_model} 切回 {state.original_model or '原始模型'}。"
+                    _push_notification(
+                        session_id,
+                        notifications,
+                        f"[Auto Model Switch] 连续 {_TEXT_TURNS_TO_SWITCH_BACK} 轮纯文本，已从 {old_model} 切回 {state.original_model or '原始模型'}。",
                     )
 
     # --- 2. Quota check ---
@@ -122,14 +138,16 @@ def on_pre_llm_call(session_id, user_message, conversation_history,
         if fallback:
             ok = do_switch(fallback)
             if ok:
-                notifications.append(
-                    f"[Auto Model Switch] 模型 {current_model} 额度已用完，"
-                    f"已自动切换到 {fallback}。你可以通过对话重新设置额度或切换模型。"
+                _push_notification(
+                    session_id,
+                    notifications,
+                    f"[Auto Model Switch] 模型 {current_model} 额度已用完，已自动切换到 {fallback}。你可以通过对话重新设置额度或切换模型。",
                 )
         else:
-            notifications.append(
-                f"[Auto Model Switch] ⚠️ 模型 {current_model} 额度已用完，"
-                f"且未配置 fallback 模型。请通过对话设置新的模型或重置额度。"
+            _push_notification(
+                session_id,
+                notifications,
+                f"[Auto Model Switch] ⚠️ 模型 {current_model} 额度已用完，且未配置 fallback 模型。请通过对话设置新的模型或重置额度。",
             )
 
     # --- 3. First-use guidance ---

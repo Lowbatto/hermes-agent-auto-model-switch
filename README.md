@@ -136,6 +136,17 @@ A: 仍然有用——当你发送图片但当前模型不支持 vision 时，插
 **Q: 手动 `/model` 切换会冲突吗？**
 A: 不会。手动切换优先级最高，插件会以新模型为基准继续工作。
 
+## v0.5.1 Hardening (post-launch stability patch)
+
+- Added **anti-flap switch cooldown** (`AUTO_MODEL_SWITCH_MIN_INTERVAL`, default 120s) to prevent rapid A↔B switching loops when providers are unstable.
+- Added **no-op switch guard** (skip if already on target model/provider).
+- Added **forced switch-back bypass** for content-mode return (`switch_back()` ignores cooldown).
+- Added **notification dedupe + cooldown** (5 minutes default) so repeated auto-switch notices do not flood prompt context and downstream memory systems.
+
+Why this matters:
+- Reduces noisy repeated context injections that can pollute memory extraction pipelines.
+- Improves provider outage behavior by making switching calmer and less oscillatory.
+
 ## License
 
 MIT

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -14,6 +15,7 @@ class SwitchState:
     original_provider: str = ""
     switch_reason: str = ""  # "vision", "audio", "quota"
     text_turns_since_switch: int = 0
+    last_switch_ts: float = 0.0
 
 
 # Module-level state
@@ -21,6 +23,21 @@ _state = SwitchState()
 
 # Cached model registry: model_name -> {provider, base_url, api_key_env, ...}
 _model_registry: dict = {}
+
+# Anti-flap guardrail: minimum seconds between automatic switches
+_MIN_SWITCH_INTERVAL_SECONDS = int(os.getenv("AUTO_MODEL_SWITCH_MIN_INTERVAL", "120"))
+
+
+def _is_same_target(current_model: str, current_provider: str, model: str, provider: str) -> bool:
+    return (current_model or "") == (model or "") and (current_provider or "") == (provider or "")
+
+
+def _can_switch_now(force: bool = False) -> bool:
+    if force:
+        return True
+    if _state.last_switch_ts <= 0:
+        return True
+    return (time.time() - _state.last_switch_ts) >= _MIN_SWITCH_INTERVAL_SECONDS
 
 
 def get_state() -> SwitchState:
@@ -237,7 +254,7 @@ def _get_cli():
         return None
 
 
-def do_switch(model: str, provider: str = "") -> bool:
+def do_switch(model: str, provider: str = "", *, force: bool = False) -> bool:
     """Switch the running agent to a new model.
 
     If provider is not given, resolves it from the model registry.
@@ -264,6 +281,23 @@ def do_switch(model: str, provider: str = "") -> bool:
     if not provider and resolved_provider:
         provider = resolved_provider
         logger.info("Resolved model '%s' → provider '%s' from config", model, provider)
+
+    # No-op guardrail: already on target
+    if provider and _is_same_target(current_model, current_provider, model, provider):
+        logger.debug("Skip switch: already on target %s (%s)", model, provider)
+        return True
+
+    # Cooldown guardrail: avoid rapid flip-flopping between providers
+    if not _can_switch_now(force=force):
+        logger.info(
+            "Switch suppressed by cooldown (%ss): current=%s/%s target=%s/%s",
+            _MIN_SWITCH_INTERVAL_SECONDS,
+            current_provider,
+            current_model,
+            provider or "?",
+            model,
+        )
+        return False
 
     # Get user_providers and custom_providers from config
     try:
@@ -363,6 +397,7 @@ def do_switch(model: str, provider: str = "") -> bool:
                 pass
 
         logger.info("Switched to %s (%s) successfully", result.new_model, result.target_provider)
+        _state.last_switch_ts = time.time()
         return True
     except Exception as e:
         logger.warning("agent.switch_model failed: %s", e)
@@ -382,7 +417,7 @@ def switch_back() -> bool:
     """Switch back to original model after content-based switch."""
     if not _state.original_model:
         return False
-    ok = do_switch(_state.original_model, _state.original_provider)
+    ok = do_switch(_state.original_model, _state.original_provider, force=True)
     if ok:
         reset_state()
     return ok
