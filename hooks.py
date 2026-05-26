@@ -1,6 +1,7 @@
 """Hook implementations for auto model switching."""
 
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -14,7 +15,8 @@ logger = logging.getLogger(__name__)
 _quota: QuotaManager = None
 _first_session = False
 _TEXT_TURNS_TO_SWITCH_BACK = 2
-_NOTIFICATION_COOLDOWN_SECONDS = 300
+_NOTIFICATION_COOLDOWN_SECONDS = int(os.getenv("AUTO_MODEL_SWITCH_NOTIFICATION_COOLDOWN", "300"))
+_NOTIFICATION_CACHE_MAX = int(os.getenv("AUTO_MODEL_SWITCH_NOTIFICATION_CACHE_MAX", "200"))
 _last_notification_by_session = {}
 
 
@@ -48,11 +50,19 @@ def _model_supports_vision(model: str, provider: str) -> bool:
 def _push_notification(session_id: str, notifications: list, message: str):
     """Avoid repeating identical auto-switch notices that can pollute memory/context."""
     now = time.time()
-    sess = _last_notification_by_session.setdefault(session_id or "_global", {})
+    sid = session_id or "_global"
+    sess = _last_notification_by_session.setdefault(sid, {})
     last = sess.get(message, 0)
     if now - last >= _NOTIFICATION_COOLDOWN_SECONDS:
         notifications.append(message)
         sess[message] = now
+
+    # Keep cache bounded so long-running gateway sessions don't accumulate state forever.
+    if len(sess) > _NOTIFICATION_CACHE_MAX:
+        # Drop the oldest 25% entries by timestamp.
+        drop_n = max(1, _NOTIFICATION_CACHE_MAX // 4)
+        for msg, _ in sorted(sess.items(), key=lambda kv: kv[1])[:drop_n]:
+            sess.pop(msg, None)
 
 def on_session_start(session_id, model, platform, **kwargs):
     """Mark session start for first-use detection."""

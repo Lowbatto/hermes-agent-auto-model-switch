@@ -26,6 +26,7 @@ _model_registry: dict = {}
 
 # Anti-flap guardrail: minimum seconds between automatic switches
 _MIN_SWITCH_INTERVAL_SECONDS = int(os.getenv("AUTO_MODEL_SWITCH_MIN_INTERVAL", "120"))
+_VERBOSE_LOGS = os.getenv("AUTO_MODEL_SWITCH_VERBOSE", "0") in ("1", "true", "TRUE", "yes", "YES")
 
 
 def _is_same_target(current_model: str, current_provider: str, model: str, provider: str) -> bool:
@@ -118,7 +119,10 @@ def _build_model_registry() -> dict:
                 for m in models:
                     registry[m] = entry
 
-    logger.info("Model registry built: %s", list(registry.keys()))
+    if _VERBOSE_LOGS:
+        logger.info("Model registry built: %s", list(registry.keys()))
+    else:
+        logger.debug("Model registry built with %d entries", len(registry))
     return registry
 
 
@@ -280,7 +284,7 @@ def do_switch(model: str, provider: str = "", *, force: bool = False) -> bool:
         model = exact_model
     if not provider and resolved_provider:
         provider = resolved_provider
-        logger.info("Resolved model '%s' → provider '%s' from config", model, provider)
+        logger.debug("Resolved model '%s' → provider '%s' from config", model, provider)
 
     # No-op guardrail: already on target
     if provider and _is_same_target(current_model, current_provider, model, provider):
@@ -289,14 +293,24 @@ def do_switch(model: str, provider: str = "", *, force: bool = False) -> bool:
 
     # Cooldown guardrail: avoid rapid flip-flopping between providers
     if not _can_switch_now(force=force):
-        logger.info(
-            "Switch suppressed by cooldown (%ss): current=%s/%s target=%s/%s",
-            _MIN_SWITCH_INTERVAL_SECONDS,
-            current_provider,
-            current_model,
-            provider or "?",
-            model,
-        )
+        if _VERBOSE_LOGS:
+            logger.info(
+                "Switch suppressed by cooldown (%ss): current=%s/%s target=%s/%s",
+                _MIN_SWITCH_INTERVAL_SECONDS,
+                current_provider,
+                current_model,
+                provider or "?",
+                model,
+            )
+        else:
+            logger.debug(
+                "Switch suppressed by cooldown (%ss): current=%s/%s target=%s/%s",
+                _MIN_SWITCH_INTERVAL_SECONDS,
+                current_provider,
+                current_model,
+                provider or "?",
+                model,
+            )
         return False
 
     # Get user_providers and custom_providers from config

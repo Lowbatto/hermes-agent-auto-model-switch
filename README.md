@@ -147,6 +147,22 @@ Why this matters:
 - Reduces noisy repeated context injections that can pollute memory extraction pipelines.
 - Improves provider outage behavior by making switching calmer and less oscillatory.
 
+## v0.5.2 Cleanup (follow-up PR)
+
+- Added **configurable notification controls**:
+  - `AUTO_MODEL_SWITCH_NOTIFICATION_COOLDOWN` (default `300` seconds)
+  - `AUTO_MODEL_SWITCH_NOTIFICATION_CACHE_MAX` (default `200` messages per session)
+- Added **bounded notification cache eviction** to avoid unbounded in-memory growth on long-lived gateway sessions.
+- Added **log-noise controls** in `switcher.py`:
+  - `AUTO_MODEL_SWITCH_VERBOSE=1` enables full info logs (model registry entries + cooldown suppressions)
+  - default mode keeps these at debug level to reduce operational noise.
+
+### Ops notes (memory-safe + retention-aware)
+
+- Keep notification cooldown at `>=180s` in production unless actively debugging.
+- Avoid forwarding raw auto-switch notifications into long-term memory stores; treat them as ephemeral session telemetry.
+- If running centralized logs, use short retention for plugin info/debug logs (e.g., 3–7 days) and retain only warnings/errors longer.
+
 ## License
 
 MIT
